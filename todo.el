@@ -28,13 +28,70 @@
   "File name used for completed tasks."
   :type 'string)
 
-(defface todo-txt-priority-face
-  '((t :inherit font-lock-keyword-face :weight bold))
-  "Face used for todo.txt priorities.")
+(defface todo-txt-priority-a-face
+  '((t :foreground "#ffffff" :background "#c94f6d" :weight bold
+       :box (:line-width (1 . -1) :color "#c94f6d")))
+  "Face used for priority A badges.")
+
+(defface todo-txt-priority-b-face
+  '((t :foreground "#1c1c1c" :background "#e69f3a" :weight bold
+       :box (:line-width (1 . -1) :color "#e69f3a")))
+  "Face used for priority B badges.")
+
+(defface todo-txt-priority-c-face
+  '((t :foreground "#1c1c1c" :background "#e6c84f" :weight bold
+       :box (:line-width (1 . -1) :color "#e6c84f")))
+  "Face used for priority C badges.")
+
+(defface todo-txt-priority-low-face
+  '((t :inherit shadow :weight bold
+       :box (:line-width (1 . -1) :color "gray50")))
+  "Face used for priorities below C.")
+
+(defface todo-txt-no-priority-face
+  '((t :inherit shadow :weight bold
+       :box (:line-width (1 . -1) :color "gray40")))
+  "Face used for tasks without a priority.")
 
 (defface todo-txt-date-face
   '((t :inherit font-lock-constant-face))
-  "Face used for dates.")
+  "Face used for moderately old or future dates.")
+
+(defface todo-txt-date-today-face
+  '((t :inherit success :weight bold))
+  "Face used for today's date.")
+
+(defface todo-txt-date-recent-face
+  '((t :inherit font-lock-constant-face :weight semi-bold))
+  "Face used for recent dates.")
+
+(defface todo-txt-date-old-face
+  '((t :inherit shadow))
+  "Face used for old dates.")
+
+(defface todo-txt-due-overdue-face
+  '((t :inherit error :weight bold))
+  "Face used for overdue due dates.")
+
+(defface todo-txt-due-soon-face
+  '((t :inherit warning :weight bold))
+  "Face used for due dates that are close.")
+
+(defface todo-txt-done-marker-face
+  '((t :inherit success :weight bold))
+  "Face used for the visual completed-task marker.")
+
+(defface todo-txt-header-title-face
+  '((t :inherit header-line :weight bold :height 1.1))
+  "Face used for pane titles.")
+
+(defface todo-txt-header-count-face
+  '((t :inherit header-line))
+  "Face used for task counts in pane headers.")
+
+(defface todo-txt-header-dirty-face
+  '((t :inherit warning :weight bold))
+  "Face used for the uncommitted-changes indicator.")
 
 (defface todo-txt-completed-face
   '((t :inherit shadow :strike-through t))
@@ -69,6 +126,7 @@
 (define-derived-mode todo-txt-mode special-mode "Todo.txt"
   "Major mode for a pane in the todo.txt interface."
   (setq-local truncate-lines t)
+  (setq-local header-line-format '(:eval (todo-txt--header-line)))
   (setq-local revert-buffer-function #'todo-txt-reload)
   (add-hook 'kill-buffer-query-functions #'todo-txt--confirm-buffer-kill nil t))
 
@@ -154,49 +212,223 @@
     (if (eq pane 'done)
         #'todo-txt-task-completed
       (lambda (task) (not (todo-txt-task-completed task))))
-    (copy-sequence (todo-txt-session-tasks session)))
+   (copy-sequence (todo-txt-session-tasks session)))
    #'todo-txt--task-newer-p))
 
-(defun todo-txt--fontify-line (start end completed)
-  (when completed
-    (add-text-properties start end '(face todo-txt-completed-face)))
+(defun todo-txt--display-components (task)
+  "Return visual components extracted from TASK without changing its line."
+  (let ((rest (todo-txt-task-line task))
+        priority creation-date completion-date)
+    (when (todo-txt-task-completed task)
+      (when (string-match "\\`x[ \t]+" rest)
+        (setq rest (substring rest (match-end 0))))
+      (when (string-match
+             "\\`\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)[ \t]+"
+             rest)
+        (setq completion-date (match-string 1 rest)
+              rest (substring rest (match-end 0)))))
+    (when (string-match "\\`(\\([A-Z]\\))[ \t]+" rest)
+      (setq priority (match-string 1 rest)
+            rest (substring rest (match-end 0))))
+    (when (string-match
+           "\\`\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)[ \t]+"
+           rest)
+      (setq creation-date (match-string 1 rest)
+            rest (substring rest (match-end 0))))
+    (list :priority priority
+          :creation-date (or creation-date
+                             (todo-txt-task-creation-date task))
+          :completion-date (or completion-date
+                               (todo-txt-task-completion-date task))
+          :body rest)))
+
+(defun todo-txt--priority-face (priority)
+  "Return the badge face for PRIORITY."
+  (pcase priority
+    ("A" 'todo-txt-priority-a-face)
+    ("B" 'todo-txt-priority-b-face)
+    ("C" 'todo-txt-priority-c-face)
+    ((pred stringp) 'todo-txt-priority-low-face)
+    (_ 'todo-txt-no-priority-face)))
+
+(defun todo-txt--priority-badge (priority)
+  "Return a visual badge for PRIORITY."
+  (propertize (format " %s " (or priority "·"))
+              'face (todo-txt--priority-face priority)
+              'help-echo (if priority
+                             (format "Prioridade %s" priority)
+                           "Sem prioridade")))
+
+(defun todo-txt--date-day-number (date)
+  "Return an integer day number for DATE."
+  (when (todo-txt--valid-date-p date)
+    (time-to-days
+     (encode-time 0 0 12
+                  (string-to-number (substring date 8 10))
+                  (string-to-number (substring date 5 7))
+                  (string-to-number (substring date 0 4))))))
+
+(defun todo-txt--days-from-today (date)
+  "Return how many days DATE is after today."
+  (let ((date-day (and date (todo-txt--date-day-number date)))
+        (today-day (todo-txt--date-day-number (todo-txt--date-today))))
+    (and date-day today-day (- date-day today-day))))
+
+(defun todo-txt--relative-date (date)
+  "Return a relative Portuguese label for DATE."
+  (let ((distance (todo-txt--days-from-today date)))
+    (cond
+     ((null distance) "sem data")
+     ((zerop distance) "Hoje")
+     ((= distance -1) "Ontem")
+     ((< distance -1) (format "há %d dias" (- distance)))
+     ((= distance 1) "Amanhã")
+     (t (format "em %d dias" distance)))))
+
+(defun todo-txt--date-face (date)
+  "Return a face reflecting the age of DATE."
+  (let ((distance (todo-txt--days-from-today date)))
+    (cond
+     ((null distance) 'todo-txt-date-old-face)
+     ((zerop distance) 'todo-txt-date-today-face)
+     ((> distance 0) 'todo-txt-date-face)
+     ((>= distance -7) 'todo-txt-date-recent-face)
+     ((>= distance -30) 'todo-txt-date-face)
+     (t 'todo-txt-date-old-face))))
+
+(defun todo-txt--date-column (date width label)
+  "Return a WIDTH-character relative date column for DATE.
+LABEL describes the date in its tooltip."
+  (propertize (truncate-string-to-width
+               (todo-txt--relative-date date) width 0 ?\s)
+              'face (todo-txt--date-face date)
+              'help-echo (if date
+                             (format "%s: %s" label date)
+                           (format "%s: sem data" label))))
+
+(defun todo-txt--completion-column (date)
+  "Return the separate visual column for completion DATE."
+  (concat (propertize "concl. " 'face 'shadow)
+          (todo-txt--date-column date 11 "Concluída em")))
+
+(defconst todo-txt--context-colors
+  '("#5e81ac" "#81a1c1" "#88c0d0" "#4c9f9a" "#3f8fba")
+  "Colors assigned to todo.txt contexts.")
+
+(defconst todo-txt--project-colors
+  '("#b48ead" "#a56de2" "#8f79d9" "#c06cbd" "#9b6fc3")
+  "Colors assigned to todo.txt projects.")
+
+(defun todo-txt--stable-color (text colors)
+  "Choose a stable color for TEXT from COLORS."
+  (let ((hash 0))
+    (dolist (character (string-to-list text))
+      (setq hash (mod (+ (* hash 33) character) 1000003)))
+    (nth (mod hash (length colors)) colors)))
+
+(defun todo-txt--metadata-face (token type)
+  "Return a deterministic face for TOKEN of TYPE."
+  (let ((colors (if (eq type 'context)
+                    todo-txt--context-colors
+                  todo-txt--project-colors)))
+    `(:foreground ,(todo-txt--stable-color token colors)
+      :weight semi-bold)))
+
+(defun todo-txt--due-face (date)
+  "Return the appropriate face for a due DATE."
+  (let ((distance (todo-txt--days-from-today date)))
+    (cond
+     ((and distance (< distance 0)) 'todo-txt-due-overdue-face)
+     ((and distance (<= distance 7)) 'todo-txt-due-soon-face)
+     (t 'todo-txt-date-face))))
+
+(defun todo-txt--fontify-metadata (start end)
+  "Color contexts, projects, and due dates between START and END."
   (save-excursion
     (goto-char start)
-    (when (re-search-forward
-           "\\(?:^\\|[ \t]\\)\\(([A-Z])\\)\\(?:[ \t]\\|$\\)" end t)
-      (add-face-text-property (match-beginning 1) (match-end 1)
-                              'todo-txt-priority-face t))
+    (while (re-search-forward
+            "\\(?:^\\|[[:space:]]\\)\\(@[[:alnum:]_./-]+\\)" end t)
+      (add-face-text-property
+       (match-beginning 1) (match-end 1)
+       (todo-txt--metadata-face (match-string 1) 'context) t))
     (goto-char start)
     (while (re-search-forward
-            "\\_<[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\_>" end t)
+            "\\(?:^\\|[[:space:]]\\)\\(\\+[[:alnum:]_./-]+\\)" end t)
+      (add-face-text-property
+       (match-beginning 1) (match-end 1)
+       (todo-txt--metadata-face (match-string 1) 'project) t))
+    (goto-char start)
+    (while (re-search-forward
+            "\\_<due:\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)\\_>"
+            end t)
       (add-face-text-property (match-beginning 0) (match-end 0)
-                              'todo-txt-date-face t))))
+                              (todo-txt--due-face (match-string 1)) t))))
+
+(defun todo-txt--insert-task (task)
+  "Insert TASK in its visual representation."
+  (let* ((components (todo-txt--display-components task))
+         (completed (todo-txt-task-completed task))
+         (start (point)))
+    (insert "  ")
+    (insert (if completed
+                (propertize "✓ " 'face 'todo-txt-done-marker-face
+                            'help-echo "Tarefa concluída")
+              "  "))
+    (insert (todo-txt--priority-badge
+             (plist-get components :priority))
+            "  "
+            (todo-txt--date-column
+             (plist-get components :creation-date) 13 "Criada em"))
+    (when completed
+      (insert (todo-txt--completion-column
+               (plist-get components :completion-date))))
+    (let ((body-start (point)))
+      (insert (plist-get components :body))
+      (when completed
+        (add-face-text-property body-start (point)
+                                'todo-txt-completed-face))
+      (todo-txt--fontify-metadata body-start (point)))
+    (insert "\n")
+    (add-text-properties start (point)
+                         `(todo-txt-task ,task
+                           mouse-face highlight))))
+
+(defun todo-txt--header-line ()
+  "Return the header for the current todo.txt pane."
+  (when todo-txt--session
+    (let* ((count (length
+                   (todo-txt--tasks-for-pane
+                    todo-txt--session todo-txt--pane)))
+           (title (if (eq todo-txt--pane 'todo) "TODO" "DONE"))
+           (noun (if (= count 1) "tarefa" "tarefas")))
+      (concat
+       (propertize (format "  %s  " title)
+                   'face 'todo-txt-header-title-face)
+       (propertize (format "%d %s" count noun)
+                   'face 'todo-txt-header-count-face)
+       (when (todo-txt-session-dirty todo-txt--session)
+         (propertize "   ● alterações não salvas"
+                     'face 'todo-txt-header-dirty-face))))))
 
 (defun todo-txt--render-buffer (buffer session pane)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (let ((inhibit-read-only t)
+            (selected-task (get-text-property (point) 'todo-txt-task))
             (line-number (line-number-at-pos)))
         (erase-buffer)
-        (insert (propertize
-                 (format "%s  %s\n\n"
-                         (if (eq pane 'todo) "TODO" "DONE")
-                         (abbreviate-file-name
-                          (todo-txt-session-directory session)))
-                 'face 'header-line))
         (dolist (task (todo-txt--tasks-for-pane session pane))
-          (let ((start (point)))
-            (insert (todo-txt-task-line task) "\n")
-            (add-text-properties start (point)
-                                 `(todo-txt-task ,task
-                                   mouse-face highlight))
-            (todo-txt--fontify-line
-             start (1- (point)) (todo-txt-task-completed task))))
+          (todo-txt--insert-task task))
         (goto-char (point-min))
-        (forward-line (max 2 (1- line-number)))
-        (unless (get-text-property (point) 'todo-txt-task)
-          (goto-char (point-min))
-          (forward-line 2))))))
+        (if selected-task
+            (let ((position
+                   (text-property-any
+                    (point-min) (point-max)
+                    'todo-txt-task selected-task)))
+              (if position
+                  (goto-char position)
+                (forward-line (max 0 (1- line-number)))))
+          (forward-line (max 0 (1- line-number))))))))
 
 (defun todo-txt--render (session)
   (todo-txt--render-buffer
