@@ -251,13 +251,29 @@
     ((pred stringp) 'todo-txt-priority-low-face)
     (_ 'todo-txt-no-priority-face)))
 
+(defun todo-txt--propertize-face (text face &rest properties)
+  "Apply FACE robustly to TEXT, followed by PROPERTIES.
+Both `face' and `font-lock-face' are set so delayed refontification
+cannot remove the visual styling."
+  (apply #'propertize text
+         'face face
+         'font-lock-face face
+         properties))
+
+(defun todo-txt--add-face (start end face &optional append)
+  "Apply FACE robustly between START and END.
+When APPEND is non-nil, combine FACE with existing styling."
+  (add-face-text-property start end face append)
+  (add-text-properties start end `(font-lock-face ,face)))
+
 (defun todo-txt--priority-badge (priority)
   "Return a visual badge for PRIORITY."
-  (propertize (format " %s " (or priority "·"))
-              'face (todo-txt--priority-face priority)
-              'help-echo (if priority
-                             (format "Prioridade %s" priority)
-                           "Sem prioridade")))
+  (todo-txt--propertize-face
+   (format " %s " (or priority "·"))
+   (todo-txt--priority-face priority)
+   'help-echo (if priority
+                  (format "Prioridade %s" priority)
+                "Sem prioridade")))
 
 (defun todo-txt--date-day-number (date)
   "Return an integer day number for DATE."
@@ -299,16 +315,17 @@
 (defun todo-txt--date-column (date width label)
   "Return a WIDTH-character relative date column for DATE.
 LABEL describes the date in its tooltip."
-  (propertize (truncate-string-to-width
-               (todo-txt--relative-date date) width 0 ?\s)
-              'face (todo-txt--date-face date)
-              'help-echo (if date
-                             (format "%s: %s" label date)
-                           (format "%s: sem data" label))))
+  (todo-txt--propertize-face
+   (truncate-string-to-width
+    (todo-txt--relative-date date) width 0 ?\s)
+   (todo-txt--date-face date)
+   'help-echo (if date
+                  (format "%s: %s" label date)
+                (format "%s: sem data" label))))
 
 (defun todo-txt--completion-column (date)
   "Return the separate visual column for completion DATE."
-  (concat (propertize "concl. " 'face 'shadow)
+  (concat (todo-txt--propertize-face "concl. " 'shadow)
           (todo-txt--date-column date 11 "Concluída em")))
 
 (defconst todo-txt--context-colors
@@ -348,21 +365,22 @@ LABEL describes the date in its tooltip."
     (goto-char start)
     (while (re-search-forward
             "\\(?:^\\|[[:space:]]\\)\\(@[[:alnum:]_./-]+\\)" end t)
-      (add-face-text-property
+      (todo-txt--add-face
        (match-beginning 1) (match-end 1)
        (todo-txt--metadata-face (match-string 1) 'context) t))
     (goto-char start)
     (while (re-search-forward
             "\\(?:^\\|[[:space:]]\\)\\(\\+[[:alnum:]_./-]+\\)" end t)
-      (add-face-text-property
+      (todo-txt--add-face
        (match-beginning 1) (match-end 1)
        (todo-txt--metadata-face (match-string 1) 'project) t))
     (goto-char start)
     (while (re-search-forward
             "\\_<due:\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)\\_>"
             end t)
-      (add-face-text-property (match-beginning 0) (match-end 0)
-                              (todo-txt--due-face (match-string 1)) t))))
+      (todo-txt--add-face
+       (match-beginning 0) (match-end 0)
+       (todo-txt--due-face (match-string 1)) t))))
 
 (defun todo-txt--insert-task (task)
   "Insert TASK in its visual representation."
@@ -371,8 +389,9 @@ LABEL describes the date in its tooltip."
          (start (point)))
     (insert "  ")
     (insert (if completed
-                (propertize "✓ " 'face 'todo-txt-done-marker-face
-                            'help-echo "Tarefa concluída")
+                (todo-txt--propertize-face
+                 "✓ " 'todo-txt-done-marker-face
+                 'help-echo "Tarefa concluída")
               "  "))
     (insert (todo-txt--priority-badge
              (plist-get components :priority))
@@ -385,8 +404,8 @@ LABEL describes the date in its tooltip."
     (let ((body-start (point)))
       (insert (plist-get components :body))
       (when completed
-        (add-face-text-property body-start (point)
-                                'todo-txt-completed-face))
+        (todo-txt--add-face body-start (point)
+                            'todo-txt-completed-face))
       (todo-txt--fontify-metadata body-start (point)))
     (insert "\n")
     (add-text-properties start (point)

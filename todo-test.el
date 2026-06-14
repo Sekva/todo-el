@@ -88,6 +88,24 @@
           (should (string-match-p "concl\\. Hoje" rendered))
           (should (equal (todo-txt-task-line task) line)))))))
 
+(ert-deftest todo-txt-colors-survive-face-unfontification ()
+  (let ((task (todo-txt--parse-line
+               "(A) 2026-06-14 Task @home due:2026-06-13" 0)))
+    (with-temp-buffer
+      (todo-txt--insert-task task)
+      (font-lock-unfontify-region (point-min) (point-max))
+      (goto-char (point-min))
+      (search-forward " A ")
+      (should (eq (get-text-property (match-beginning 0) 'font-lock-face)
+                  'todo-txt-priority-a-face))
+      (goto-char (point-min))
+      (search-forward "@home")
+      (should (get-text-property (match-beginning 0) 'font-lock-face))
+      (goto-char (point-min))
+      (search-forward "due:2026-06-13")
+      (should (eq (get-text-property (match-beginning 0) 'font-lock-face)
+                  'todo-txt-due-overdue-face)))))
+
 (ert-deftest todo-txt-header-shows-count-and-dirty-state ()
   (let* ((task (todo-txt--parse-line "2026-06-14 Task" 0))
          (todo-txt--session
