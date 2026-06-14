@@ -33,6 +33,17 @@
   (should-not (todo-txt--valid-date-p "2026-02-29"))
   (should-not (todo-txt--valid-date-p "2026-13-01")))
 
+(ert-deftest todo-txt-directory-prompt-reuses-last-directory ()
+  (let ((todo-txt-last-directory "/tmp/remembered/"))
+    (cl-letf (((symbol-function 'read-directory-name)
+               (lambda (prompt directory default must-match)
+                 (should (equal prompt "Todo.txt directory: "))
+                 (should (equal directory "/tmp/remembered/"))
+                 (should (equal default "/tmp/remembered/"))
+                 (should must-match)
+                 directory)))
+      (should (equal (todo-txt--read-directory) "/tmp/remembered/")))))
+
 (ert-deftest todo-txt-extracts-display-components-without-changing-line ()
   (let* ((line "x 2026-06-14 (B) 2026-06-10 Fix sink @home +house")
          (task (todo-txt--parse-line line 0))

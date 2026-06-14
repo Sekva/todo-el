@@ -28,6 +28,12 @@
   "File name used for completed tasks."
   :type 'string)
 
+(defcustom todo-txt-last-directory nil
+  "Most recent directory successfully opened by `todo-txt-open'.
+The interactive directory prompt uses this value as its default."
+  :type '(choice (const :tag "No remembered directory" nil)
+                 directory))
+
 (defface todo-txt-priority-a-face
   '((t :foreground "#ffffff" :background "#c94f6d" :weight bold
        :box (:line-width (1 . -1) :color "#c94f6d")))
@@ -666,11 +672,19 @@ LABEL describes the date in its tooltip."
   (message
    "n/p move, TAB other pane, x complete/reopen, a add, e edit, d delete, c commit, g reload, q quit"))
 
+(defun todo-txt--read-directory ()
+  "Read a todo.txt directory, defaulting to the last one used."
+  (read-directory-name
+   "Todo.txt directory: "
+   todo-txt-last-directory
+   todo-txt-last-directory
+   t))
+
 ;;;###autoload
 (defun todo-txt-open (directory)
   "Open the todo.txt interface for DIRECTORY."
   (interactive
-   (list (read-directory-name "Todo.txt directory: " nil nil t)))
+   (list (todo-txt--read-directory)))
   (setq directory (file-name-as-directory (expand-file-name directory)))
   (let ((todo-file (expand-file-name todo-txt-todo-file-name directory))
         (done-file (expand-file-name todo-txt-done-file-name directory)))
@@ -678,6 +692,7 @@ LABEL describes the date in its tooltip."
       (user-error "Cannot read %s" todo-file))
     (unless (file-readable-p done-file)
       (user-error "Cannot read %s" done-file))
+    (setq todo-txt-last-directory directory)
     (let* ((label (directory-file-name (abbreviate-file-name directory)))
            (todo-buffer (generate-new-buffer (format "*TODO: %s*" label)))
            (done-buffer (generate-new-buffer (format "*DONE: %s*" label)))
